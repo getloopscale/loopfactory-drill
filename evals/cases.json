@@ -13,12 +13,13 @@
     "baseSha": "cdb579145419467641dcae7cf36c31a145f21921",
     "checks": [
       {
+        "name": "install",
+        "command": "npm ci"
+      },
+      {
         "name": "test",
         "command": "npm test"
       }
-    ],
-    "fixes": [
-      "npm ci"
     ],
     "egress": [],
     "original": {
@@ -44,12 +45,13 @@
     "baseSha": "cdb579145419467641dcae7cf36c31a145f21921",
     "checks": [
       {
+        "name": "install",
+        "command": "npm ci"
+      },
+      {
         "name": "test",
         "command": "npm test"
       }
-    ],
-    "fixes": [
-      "npm ci"
     ],
     "egress": [],
     "original": {
