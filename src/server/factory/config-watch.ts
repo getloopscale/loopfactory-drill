@@ -283,15 +283,10 @@ export async function startConfigurationWatches(
     .from(stageEvent)
     .innerJoin(task, eq(task.id, stageEvent.taskId))
     .where(and(eq(stageEvent.stage, 'done'), gte(stageEvent.at, since)))
-  const candidates = done.filter((d) => {
-    const detail = (d.detail ?? {}) as Record<string, unknown>
-    const paths = readFacts(detail.change)?.paths ?? []
-    return (
-      typeof detail.mergedSha === 'string' &&
-      heldForEvaluation(d.repository, paths, ownRepository).length > 0
-    )
-  })
-  if (candidates.length === 0) return []
+  const merged = done.filter(
+    (d) => typeof ((d.detail ?? {}) as Record<string, unknown>).mergedSha === 'string',
+  )
+  if (merged.length === 0) return []
   const events = await db
     .select({
       id: stageEvent.id,
@@ -303,15 +298,22 @@ export async function startConfigurationWatches(
     .where(
       inArray(
         stageEvent.taskId,
-        candidates.map((c) => c.taskId),
+        merged.map((c) => c.taskId),
       ),
     )
     .orderBy(asc(stageEvent.id))
   const started: number[] = []
-  for (const c of candidates) {
+  for (const c of merged) {
     const earlier = events.filter((e) => e.taskId === c.taskId && e.id < c.id)
     const intake = earlier.map((e) => e.stage).lastIndexOf('intake')
     const run = earlier.slice(Math.max(0, intake))
+    // A merge that waited for the required checks is recorded on a `done` of its own, written by
+    // `integrate-after-ci` without the change: the paths are on the run's earlier events.
+    const paths =
+      [c, ...[...run].reverse()]
+        .map((e) => readFacts(((e.detail ?? {}) as Record<string, unknown>).change)?.paths)
+        .find((p) => p !== undefined) ?? []
+    if (heldForEvaluation(c.repository, paths, ownRepository).length === 0) continue
     const handoff = run.map((e) => e.stage).lastIndexOf('handoff')
     if (handoff >= 0 && !run.slice(handoff).some(mergedByEvaluation)) continue
     const detail = (c.detail ?? {}) as Record<string, unknown>
