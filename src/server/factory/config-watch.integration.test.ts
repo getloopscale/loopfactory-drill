@@ -209,6 +209,45 @@ describe('startConfigurationWatches', () => {
     const [w] = await watches()
     expect(w).toMatchObject({ taskId: evaluated, sha: MERGE, status: 'watching' })
   })
+  it('watches held configuration that waited for the required checks before it was merged', async () => {
+    const run = (paths: string[]) => {
+      const change = {
+        sha: 'head1',
+        added: 1,
+        removed: 0,
+        testAdded: 0,
+        testRemoved: 0,
+        files: 1,
+        paths,
+      }
+      return taskWith(FACTORY, [
+        ['intake', {}, minutes(INTEGRATED, -60)],
+        [
+          'merge',
+          { sha: 'head1', change, evaluation: { commit: 'head1' } },
+          minutes(INTEGRATED, -10),
+        ],
+        ['done', { sha: 'head1', change }, minutes(INTEGRATED, -9)],
+        [
+          'done',
+          {
+            sha: 'head1',
+            mergedSha: MERGE,
+            integratedBy: 'auto-merge',
+            pullRequestUrl: `https://github.com/${FACTORY}/pull/12`,
+          },
+          INTEGRATED,
+        ],
+      ])
+    }
+    const held = await run([PROMPT])
+    await run(['src/server/factory/run.ts'])
+
+    expect(await startConfigurationWatches(getDb(), AFTER)).toHaveLength(1)
+    const [w] = await watches()
+    expect(w).toMatchObject({ taskId: held, sha: MERGE, status: 'watching' })
+    expect(w.integratedAt.toISOString()).toBe(INTEGRATED.toISOString())
+  })
 })
 
 describe('pollConfigurationWatches', () => {

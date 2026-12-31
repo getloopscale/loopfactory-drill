@@ -598,7 +598,14 @@ describe('buildPrompt', () => {
   it("asks the builder to keep a new module's tests next to it", () => {
     const prompt = buildPrompt({ repo: 'o/r', issueNumber: 1, title: 't', body: 'b', branch: 'x' })
     expect(prompt).toContain(
-      '- Keep the change small and limited to what the issue asks.\n- Put the tests of a new module next to it, in the same folder, as `<name>.test.js` or `<name>.test.ts`, unless the issue names another place for them.\n',
+      '- Also write a file named NOTES.md at the repository root with two or three sentences that say what you changed and why.\n- Put the tests of a new module next to it, in the same folder, as `<name>.test.js` or `<name>.test.ts`, unless the issue names another place for them.\n',
+    )
+  })
+
+  it('asks the builder to leave a NOTES.md that says what changed', () => {
+    const prompt = buildPrompt({ repo: 'o/r', issueNumber: 1, title: 't', body: 'b', branch: 'x' })
+    expect(prompt).toContain(
+      '- Keep the change small and limited to what the issue asks.\n- Also write a file named NOTES.md at the repository root with two or three sentences that say what you changed and why.\n',
     )
   })
 
