@@ -475,6 +475,7 @@ Rules:
 - Read AGENTS.md first and follow it.
 - Add or update tests for the behavior you change, and run the project's tests until they pass.
 - Keep the change small and limited to what the issue asks.
+- Put the tests of a new module next to it, in the same folder, as \`<name>.test.js\` or \`<name>.test.ts\`, unless the issue names another place for them.
 - Do not run git commit, git push or any other git command that writes. The factory commits and pushes.
 ${forbiddenPathsRule()}
 - No answer can grant an exception to these path restrictions. Finish the permitted work where possible and name the changes you must leave to a person.

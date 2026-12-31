@@ -595,6 +595,13 @@ describe('buildPrompt', () => {
     expect(prompt).toContain('run the generator, and the build it needs')
   })
 
+  it("asks the builder to keep a new module's tests next to it", () => {
+    const prompt = buildPrompt({ repo: 'o/r', issueNumber: 1, title: 't', body: 'b', branch: 'x' })
+    expect(prompt).toContain(
+      '- Keep the change small and limited to what the issue asks.\n- Put the tests of a new module next to it, in the same folder, as `<name>.test.js` or `<name>.test.ts`, unless the issue names another place for them.\n',
+    )
+  })
+
   it('names no commands when the factory has none to run', () => {
     const prompt = buildPrompt({ repo: 'o/r', issueNumber: 1, title: 't', body: 'b', branch: 'x' })
     expect(prompt).not.toContain('The factory runs these checks')
