@@ -576,6 +576,13 @@ describe('buildPrompt', () => {
     expect(prompt).toMatch(/Do not run git commit, git push/)
   })
 
+  it('asks the builder to put the tests of a new module next to it, right after the rule to keep the change small', () => {
+    const prompt = buildPrompt({ repo: 'o/r', issueNumber: 1, title: 't', body: 'b', branch: 'x' })
+    expect(prompt).toContain(
+      '- Keep the change small and limited to what the issue asks.\n- Put the tests of a new module next to it, in the same folder, as `<name>.test.js` or `<name>.test.ts`, unless the issue names another place for them.\n',
+    )
+  })
+
   it('names the commands the factory runs on the commit, so the agent runs them before it finishes', () => {
     const prompt = buildPrompt({
       repo: 'o/r',
