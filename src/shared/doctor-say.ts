@@ -34,6 +34,14 @@ export const DOCTOR_SAY_CODES = [
   'looptrace_not_ready',
   'ok_looptrace',
   'ok_looptrace_off',
+  'ok_trust',
+  'ok_trust_off',
+  'ok_trust_events',
+  'ok_trust_events_none',
+  'ok_trust_events_off',
+  'trust_guard_failed',
+  'ok_trust_guard',
+  'ok_trust_guard_off',
   'security_model_missing',
   'provider_checks_failed',
   'provider_checks_untried',
@@ -93,6 +101,9 @@ export const DOCTOR_TRIED_CODES = [
   'file',
   'monitor_deliveries',
   'looptrace',
+  'trust',
+  'trust_events',
+  'trust_guard',
 ] as const
 
 export type DoctorTriedCode = (typeof DOCTOR_TRIED_CODES)[number]
@@ -124,6 +135,9 @@ export const DOCTOR_TRIED_EN: DoctorTriedSentences = {
   monitor_deliveries: (v) =>
     `reading the deliveries of the LoopTrace monitors of the open configuration watches of ${v.repo}`,
   looptrace: (v) => `reading LoopTrace's version and readiness behind the Console at ${v.urls}`,
+  trust: (v) => `reading the trust layer's version behind the Console at ${v.urls}`,
+  trust_events: (v) => `reading the trust layer's enforcement events of the last day at ${v.urls}`,
+  trust_guard: () => "reading the last time the trust layer's guard was not reached",
 }
 
 /** Why a recipe cannot be used, as the three ways `RecipeError` has of saying it. */
@@ -363,6 +377,38 @@ export const DOCTOR_SAY_EN: DoctorSentences = {
     repair: () => '',
   },
   ok_looptrace_off: { cause: () => 'The factory does not send to LoopTrace.', repair: () => '' },
+  ok_trust: {
+    cause: (v) => `The trust layer behind the Console answered as build ${v.build}.`,
+    repair: () => '',
+  },
+  ok_trust_off: { cause: () => 'The factory does not call the trust layer.', repair: () => '' },
+  ok_trust_events: {
+    cause: (v) =>
+      `The trust layer logged these enforcement events in the last day, by policy: ${v.counts}.`,
+    repair: () => '',
+  },
+  ok_trust_events_none: {
+    cause: () => 'The trust layer logged no enforcement event in the last day.',
+    repair: () => '',
+  },
+  ok_trust_events_off: {
+    cause: () => 'The factory reports no enforcement event: the trust layer is off.',
+    repair: () => '',
+  },
+  trust_guard_failed: {
+    cause: (v) =>
+      `The trust layer's guard was not reached at ${v.at} (${v.error}), so the text the factory was about to publish was not posted.`,
+    repair: () =>
+      'Check the trust layer behind the Console and its key; the step that wanted to post is retried.',
+  },
+  ok_trust_guard: {
+    cause: () => "The trust layer's guard answered every post of the last day.",
+    repair: () => '',
+  },
+  ok_trust_guard_off: {
+    cause: () => 'The factory publishes without the trust layer’s guard: the trust layer is off.',
+    repair: () => '',
+  },
   security_model_missing: {
     cause: () => 'The latest security review has no recorded model.',
     repair: () => 'Choose a supported security model on the Agents page and run the review again.',

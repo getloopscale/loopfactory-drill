@@ -72,7 +72,12 @@ describe('parseClaudeResult', () => {
       '',
     )
     expect(result).toMatchObject({ tokensIn: 60, tokensOut: 7 })
-    expect(parseClaudeResult(0, JSON.stringify({ result: 'x' }), '')).not.toHaveProperty('tokensIn')
+    // The cached part of that input, apart (#1897).
+    expect(result).toMatchObject({ cacheReadTokens: 30, cacheCreationTokens: 20 })
+    const bare = parseClaudeResult(0, JSON.stringify({ result: 'x' }), '')
+    expect(bare).not.toHaveProperty('tokensIn')
+    expect(bare).not.toHaveProperty('cacheReadTokens')
+    expect(bare).not.toHaveProperty('cacheCreationTokens')
   })
 
   it('reads the model Claude reports it ran, when it reports exactly one', () => {
@@ -525,6 +530,8 @@ describe('a pass cut at its time limit', () => {
       timedOut: true,
       tokensIn: 33_010,
       tokensOut: 1500,
+      cacheReadTokens: 30_000,
+      cacheCreationTokens: 2000,
       model: 'claude-sonnet-5-5',
       costEstimated: true,
     })
@@ -606,6 +613,21 @@ describe('buildPrompt', () => {
     const prompt = buildPrompt({ repo: 'o/r', issueNumber: 1, title: 't', body: 'b', branch: 'x' })
     expect(prompt).toContain(
       '- Keep the change small and limited to what the issue asks.\n- Also write a file named NOTES.md at the repository root with two or three sentences that say what you changed and why.\n',
+    )
+  })
+
+  it('asks for the tests that cover the change, not the whole suite the checks say not to run (#1845)', () => {
+    const prompt = buildPrompt({
+      repo: 'o/r',
+      issueNumber: 1,
+      title: 't',
+      body: 'b',
+      branch: 'x',
+      checks: [{ name: 'tests', command: 'pnpm test' }],
+    })
+    expect(prompt).not.toContain("run the project's tests")
+    expect(prompt).toContain(
+      '- Add or update tests for the behavior you change, and run the tests that cover it until they pass.',
     )
   })
 
