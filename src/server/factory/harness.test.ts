@@ -612,7 +612,14 @@ describe('buildPrompt', () => {
   it('asks the builder to leave a NOTES.md that says what changed', () => {
     const prompt = buildPrompt({ repo: 'o/r', issueNumber: 1, title: 't', body: 'b', branch: 'x' })
     expect(prompt).toContain(
-      '- Keep the change small and limited to what the issue asks.\n- Also write a file named NOTES.md at the repository root with two or three sentences that say what you changed and why.\n',
+      '- End your last message with one line that starts with `Changed:` and lists the files you changed, separated by commas.\n- Also write a file named NOTES.md at the repository root with two or three sentences that say what you changed and why.\n',
+    )
+  })
+
+  it('asks the builder to end its last message with the files it changed (#9)', () => {
+    const prompt = buildPrompt({ repo: 'o/r', issueNumber: 1, title: 't', body: 'b', branch: 'x' })
+    expect(prompt).toContain(
+      '- Keep the change small and limited to what the issue asks.\n- End your last message with one line that starts with `Changed:` and lists the files you changed, separated by commas.\n',
     )
   })
 
