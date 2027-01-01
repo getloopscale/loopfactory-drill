@@ -47,7 +47,7 @@ src/server/         backend — never leaves the machine
   code/             Code Mode: a session's workspace, its event log and its turns
   panel/            what the panel shows and does: queries, actions, owner session, event stream
   crons/            defineCron files (`poll-answers`, `watch-main`, `watch-promotions`, `publish-changesets`, `integrate-after-ci`, `supervise`, `measure`,
-                    `catch-up`, `retry-due`, `knowledge-sync`, `knowledge-curator`, `prune-transcripts`, `prune-ingress`, `coordinate`, `schedule`, `improve`, `release-check`, `conversation-recover`, `push-attention`, `self-improve`)
+                    `catch-up`, `retry-due`, `knowledge-sync`, `knowledge-curator`, `prune-transcripts`, `prune-ingress`, `coordinate`, `schedule`, `improve`, `release-check`, `conversation-recover`, `push-attention`, `self-improve`, `trust-validators`, `trust-conversations`, `code-idle`, `self-deploy`)
   metrics/          the factory's own indicators, their daily points and control bands (`config.ts`)
   push/             Web Push to the owner's devices: new inbox items (`notify.ts`, pure), the only network call (`send.ts`), the pass
   knowledge/        the owner's knowledge repository: mirror, sync, the slice each agent gets, notes
@@ -64,9 +64,12 @@ src/server/         backend — never leaves the machine
                     `merge-task` opens and integrates the pull request of approved work, `conversation` delivers the
                     owner's messages to a stopped task's agent, `plan-run` splits a goal into issues,
                     `review-pull-request` reviews a pull request the factory did not open, `prove-checks` proves
-                    proposed checks, `evaluate-change` judges held configuration, `release-check-round` runs a release check round on staging
+                    proposed checks, `evaluate-change` judges held configuration, `release-check-round` runs a release check round on staging,
+                    `send-conversation` sends one finished conversation to the trust layer
   line/             a stopped line: the decision over a red promotion and the `line_incident` reads and writes
   work-source/      what the factory asks of a tracker that is not GitHub (`contract.ts`), and which one a task uses
+  trust/            the LoopScale trust layer as a console customer: `TRUST_ROUTES` (`contract.ts`) and its one client,
+                    and the inline guard over every published text (`guard.ts`)
   linear/           Linear as a work source: signed webhook, GraphQL client, a rate-limit gate of its own
   evals/            the evaluation suite: cases from delivered tasks, `run-case.ts`, the comparison with the baseline
   routes/           file-based HTTP
@@ -144,7 +147,14 @@ reads that file, not a convention.
   (`factory/stages.ts`), which asks `transitions.ts` (`run_step`) and throws `TaskCancelled` for a cancelled task, so
   the run stops at its next stage, records nothing more and does not fail it. An issue that receives the label again starts its cancelled, failed or handed-over task over when `outcome()` says `start_over` (`ingest/restart.ts`, in the same transaction, with a job key of its own). Nothing acts on the other routed deliveries yet. A new event is a new entry in `ROUTES` with a
   Zod schema that produces its intent, and the setup report reads `ROUTED_EVENTS` to say which events the
-  App does not subscribe to. Any other event or action keeps the code it always had.
+  App does not subscribe to. Any other event or action keeps the code it always had. A delivery whose GitHub read
+  is refused for the rate limit is never a 500: `recordDelivery` rolls its work back and records it as `ignored` with
+  the code `issue_read_deferred`, and the `catch-up` cron applies it again from its payload (`replayDeferred` in
+  `ingest/deferred.ts`) once the budget is back; only a row still deferred is applied again (#1926).
+- **`poll-answers` reads one listing of comments per repository, not one per question.** `commentsByIssue` in
+  `factory/waiting.ts` lists the repository's issue comments since the oldest due question
+  (`listRepositoryIssueComments`) and matches them by issue number; a Linear question, or a listing past its pages,
+  is read one by one. A question older than `OLD_QUESTION_MS` is read only on the pass at the top of the hour (#1926).
 - **A labelled issue is not permission.** The App is installed on every repository of the account, so ingestion
   turns an issue into a task only in a repository the owner enabled in the panel (`repository.enabled`).
   Listing what the App reaches is the one place a token is not limited to a repository, and it can only read
@@ -438,15 +448,18 @@ reads that file, not a convention.
   The prompts are under `agents/prompts/`, so the work on them is handed over for `pnpm evals:check`.
 - **Judges score a sample of finished passes, and failures that repeat become one issue, never an edit.** The
   `self-improve` cron (`FACTORY_SELF_IMPROVEMENT_MODE`: `off`, `trial` by default, `auto`) runs every ten minutes.
-  `scoring/scorers.ts` holds the closed list (`SCORERS`: `efficiency`, `task_compliance`, `verbosity`, each with
-  the roles it judges and its labels); `facts.ts` reads and decides nothing, `decide.ts` is pure and `apply.ts` is the
+  `scoring/scorers.ts` holds the closed list (`SCORERS`: `efficiency`, `task_compliance`, `rework`, each with
+  the roles it judges and its labels; `verbosity` is retired, `RETIRED_SCORERS`, #1947); `facts.ts` reads and decides nothing, `decide.ts` is pure and `apply.ts` is the
   only module with side effects. A scorer judges a pass of a task (never an answer to the owner or a quota stop) when
   `sampled` picks it at `FACTORY_SCORER_SAMPLE` percent (10 by default, by a hash of the pass and the scorer), once it
   is `SETTLE_MS` old and inside `JUDGE_WINDOW_MS`, at most `PER_PASS` verdicts a pass. The judge reads the
   numbers of the pass and its stored steps (`evidence.ts`, the start and the end of a long one), and the issue only for
-  a scorer with `needsIssue`. A judge on a text model is a one-round assistant with no tools and no knowledge
+  a scorer with `needsIssue`. A `task_compliance` judge also reads `<task-so-far>` (`taskSoFarOf`, #1946): which
+  builder pass of the task it is, the passes before it and what sent it back, so it judges what that one pass owed,
+  not the whole issue. A judge on a text model is a one-round assistant with no tools and no knowledge
   (`SCORER_SPECS` in `scoring/judge.ts`, on `FACTORY_SCORER_MODEL` or the coordinator's model), and `parseVerdict`
-  reads `{"label","reason","cause"}` with a label of the scorer's own; anything else is an `error` verdict. A judge
+  reads `{"label","reason","cause"}` with a label of the scorer's own; anything else, a failing label with no cause
+  included, is an `error` verdict. A judge
   on `openai/gpt-6-luna` (`DECISIONS_JUDGE_MODEL`, the default for `efficiency` and `task_compliance`, over
   `FACTORY_SCORER_MODEL`; `defaultJudgeModel` in `judge-model.ts`) is OpenAI's Decisions API (`scoring/decisions.ts`,
   #1706) with `OPENAI_DECISIONS_API_KEY`: one `choice` question built from `scorerInstructions` (its label list turned
@@ -461,8 +474,13 @@ reads that file, not a convention.
   is in the period and `SETTLE_MS` old (`FINISHED_STAGES`, `finishedTaskPasses` in `facts.ts`), once, with its verdict on
   the task's first builder pass even when that pass ran before the period (`taskOnly`, which no scorer of a pass takes),
   so the sample, a backfill and the funnel count tasks for it. Its judge reads the issue and the task's history (`taskHistory`, `historyOf` in `evidence.ts`: the review
-  rounds with their findings, lenses left out, the stages and the passes), and only a task whose history shows an
-  approved round and no rework, send-back or retry at all (`reworkSeen`) passes with no judge. A scorer with `calibrated: false` has its proposals decided and recorded as in
+  rounds with their findings, lenses left out, the stages and the passes). `rework` asks no model at all (#1947,
+  `judge: 'history'`, `reworkLabel` in `outcome.ts`): a task whose history shows an approved round and no rework,
+  send-back or retry (`reworkSeen` false) passes, one with a send-back that stood (`isSendBack`) fails with the
+  worst label, and any other history is the label that could not tell. Its verdict records `judge_model` `history`
+  and no fingerprint, so it is never sent to LoopTrace; it is never calibrated, takes no person's label, gets no
+  evaluator in LoopTrace (`MODEL_SCORERS` is the list that does), and its failures follow the mode as a calibrated
+  judge's do. A scorer with `calibrated: false` has its proposals decided and recorded as in
   `trial` whatever the mode (`proposalMode`), so it files nothing until it is calibrated (#1235). A label that says the judge could not tell, like an error, has `judged` false and counts in no
   rate; a judge or an issue read that throws records nothing, so the next pass asks again. Failed verdicts no proposal
   covers are due for their scorer and role at `FAILURES_DUE` (10), or at `FAILURES_MIN` once the oldest waited
@@ -510,8 +528,7 @@ reads that file, not a convention.
   `efficiency` judge is shown that band (#1812): `passBandOf` in `outcome-store.ts` reads its role's mean and upper
   band of cost and steps over the same period, and whether the pass ran out of time, and `passFacts` prints them. A
   pass, the best judged label; a failure, the worst. An outcome not settled, or mixed (a finding on a release of
-  several tasks), is no label. `verbosity` and `rework` get none, and `verbosity` is `calibrated: false`, so it never
-  files. A person's label always wins: `saveLabel` replaces an outcome row, and the outcome never overwrites a
+  several tasks), is no label. `rework` gets none: it has no judge to calibrate. A person's label always wins: `saveLabel` replaces an outcome row, and the outcome never overwrites a
   person's. A run copies every person's label and outcome ones drawn by pass and fail (#1826, `drawCalibrationSet`):
   every failure, newest first, up to half of `CALIBRATION_SET_MAX`, then the newest passes, `CALIBRATION_SET_MAX` in
   all, and records how many of each it drew (`drawn_failing`, `drawn_passing`), so a scorer whose failures are rare is
@@ -533,7 +550,8 @@ reads that file, not a convention.
   `recordOutcomeLabels` queues, in its transaction, an `export-trace` with `truth` that sends one new span on the
   pass's trace with the label, or `unsettled` for one removed (`trace/truth.ts`, `truth-store.ts`), timed and keyed by
   when it was written, and the calibration pairs the newest (`TRUTH_RESOLUTION`, `latest`), which is the label the
-  factory holds; a scorer with no outcome labels (`verbosity`, `rework`) gets no truth and is `insufficient` there.
+  factory holds. `rework`, computed from history, has no evaluator there; the evaluators of a scorer no model judges
+  any more (`verbosity`, `rework`) are stopped from running on their own (`pastNativeEvaluators`) and never deleted.
   A person's label goes as well (#1890): `saveLabel` and `removeLabel` (`calibration-store.ts`) queue, in their
   transaction, an `export-trace` with `annotation`, and the job posts the label the pass holds when it runs as a
   `HUMAN` annotation `truth_<scorer>` on the pass's root span (`trace/annotation.ts`), or deletes it when the pass holds
@@ -806,6 +824,40 @@ reads that file, not a convention.
   session is saved, the sandbox stopped and the row closed, its cost null. Nothing the terminal changed in the checkout
   is committed or pushed. The websocket (`ws/panel/terminal.ts`) refuses a caller who is not the owner or whose
   `Origin` is not the panel's.
+- **The factory reaches the LoopScale trust layer only as a console customer (#1955).** One base that ends in
+  `/v1/trust` (`FACTORY_TRUST_BASE_URL`) and a console key (`FACTORY_TRUST_TOKEN`), refused at startup otherwise
+  (`trustCheck` in `trust/contract.ts`); with neither set nothing calls it. Every call is an entry of `TRUST_ROUTES`
+  and goes through `trust/client.ts`: the key only as a bearer token, no key in any error, and a 429 or a 503 with
+  `Retry-After` is `TrustRateLimited`, a wait. The doctor's `trust` item names the build `GET version` answered.
+- **Every text the factory publishes passes the trust layer's inline guard (#1956).** The writers of
+  `github/pulls.ts` (pull request title and body, revert, ready-for-review title, review, issue comment, release
+  name and notes), `github/issues-api.ts` (new issue, issue body, comment edit) and `linear/source.ts` (comment)
+  call `guard` (`trust/guard.ts`, injectable, `guardOutput` by default) after the caller's `plain()` and
+  `redactSecrets`, and post only what it answers: `allow` the text as it was, `modify` the rewritten text. A 422
+  `POLICY_BLOCKED` throws `GuardBlocked` (policy and reason, never the text; a run records `policyBlocked` and the
+  task goes to the owner), and anything else throws `GuardUnreached`, read as the environment's and retried; both
+  are kept in `setting` (`trust/guard-store.ts`) and the doctor's `trust_guard` item shows the last failure. With
+  the trust layer off the text passes as it is. `trust/guard-coverage.test.ts` fails on a text write anywhere else.
+- **The factory's own secret validators are declared only in `trust/validators.ts` (#1958)**, each pattern for RE2, and
+  the `trust-validators` cron syncs them once per process (`trust/sync.ts`): it creates the missing ones after `POST
+validators:test` matched each one's sample, and deletes the `loopfactory-` ones the file no longer declares, never
+  another. A delete goes with `FACTORY_TRUST_DELETE_TOKEN` (only `trust:delete`); without it nothing is deleted. A
+  refusal with a code (`INVALID_SPEC`) stops the sync as `TrustValidatorRefused`, naming the validator and the code.
+- **What the factory refuses or rewrites on its own is an enforcement event of the trust layer (#1960).** A tool
+  `onlyTools` refuses, agent text `plain()` changes in a public question or handoff, a transcript step `redactSecrets`
+  changes, and an overlay adjustment refused for loosening a gate are each one event built by `enforcementEvent`
+  (`trust/enforcement.ts`): its kind, its policy, the task or session, and never the text. It is queued as a
+  `report-enforcement` job under the event's key, only when the trust layer is on, and the key goes in the body too.
+  The doctor's `trust_events` item counts `GET enforcement-events` of the last day per policy.
+- **The factory's conversations go to the trust layer's observation plane (#1959)**: the owner's chats with the
+  assistant (one left alone for 30 minutes is taken as ended), each answered message to a stopped task's agent and
+  each recorded pass. The `trust-conversations` cron (`trust/conversations.ts`) queues one `send-conversation` job
+  for each, never the run, and records it in `trace_sent` under `trustDestination`, the console's host and a
+  fingerprint of the key, so a second sweep queues nothing and another tenant gets the last 30 days again. Every text is
+  redacted before it leaves; a wait or an outage gives the record back for the next sweep. The panel's Trust page
+  (`panel/trust-board.ts`) reads `policy-violations`, `themes` and `trends`, links a violation to its task by the
+  conversation id it names (`loopfactory:<source>:<id>`) and says `unknown` with why when the layer does not answer.
+  No route needs `trust:content`: the factory never reads conversation text back.
 - **A finished agent pass is exported to Looptrace by the `export-trace` job, never by the run.** `recordPass`
   (`trace/record.ts`) stores the `agent_run` row and, only when `FACTORY_TRACE_BASE_URL` is set, queues the job under
   `trace-<run id>`; `trace/spans.ts` turns the stored, redacted steps into OTLP JSON with ids derived from the run and

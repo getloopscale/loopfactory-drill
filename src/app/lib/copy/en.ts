@@ -117,6 +117,20 @@ export const en = {
     title: 'Requests',
     lede: 'Each request from the moment you ask until it is live.',
     newRequest: 'New request',
+    columnAbout: {
+      needs_answer: 'The factory waits for your answer',
+      queued: 'Waiting for its turn',
+      being_built: 'Agents build, check and review',
+      with_engineering: 'A person on the team has it',
+      ready: 'Done, waiting for a release',
+      to_accept: 'Live, waiting for the requester',
+      accepted: 'Live and accepted',
+      cancelled: 'Withdrawn or closed',
+    },
+    summary: (open: number, needYou: number) =>
+      `${open} open, ${needYou} ${needYou === 1 ? 'needs' : 'need'} you`,
+    search: 'Search requests',
+    inColumnShort: (days: number, hours: number) => (days > 0 ? `${days}d ${hours}h` : `${hours}h`),
     columns: {
       needs_answer: 'Needs your answer',
       queued: 'Queued',
@@ -140,6 +154,7 @@ export const en = {
     mayTakeMoreRounds: 'This kind of request often needs more than one round.',
     acceptLive: 'Accept',
     acceptedLive: (actor: string, when: string) => `Accepted by ${actor} on ${when}`,
+    shippedUnrequested: 'Shipped with no request to accept: nobody asked for it on this board.',
     askChanges: 'Ask for changes',
     changeNote: 'What is missing?',
     submitChanges: 'Send request',
@@ -213,6 +228,7 @@ export const en = {
   places: {
     requests: 'Requests',
     automations: 'Automations',
+    trust: 'Trust',
     history: 'History',
     releaseCheck: 'Release check',
     selfImprovement: 'Self-improvement',
@@ -261,6 +277,7 @@ export const en = {
     crew: {
       heading: 'Crew',
       change: 'change',
+      ranWith: (model: string) => `last passes ran on ${model}`,
       roles: {
         planner: 'Plans',
         builder: 'Builds',
@@ -279,6 +296,10 @@ export const en = {
     },
     recent: { heading: 'Latest decisions', all: 'all' },
     columns: { task: 'Task', now: 'What happens now', cost: 'Cost' },
+    filterBy: (lane: string) => `Show only the tasks at ${lane}`,
+    filteredEmpty: 'No task matches this filter.',
+    whoFilter: 'Show the tasks by who acts next',
+    whoAll: 'Everyone',
     lanesShort: {
       queue: 'Queue',
       build: 'Build',
@@ -309,6 +330,7 @@ export const en = {
     },
     today: 'Today',
     queuedNoPlace: 'Waits in the queue',
+    stale: (error: string) => `The last read failed (${error}). The list shows the last one read.`,
     waitsMerge: 'Waits to integrate',
     offLine: 'Off the line',
     offLineHeading: (count: number) => `Off the line (${count})`,
@@ -318,6 +340,9 @@ export const en = {
     emptyLane: 'empty',
     more: (count: number) => `${count} more on the board`,
     place: (position: number) => `Place ${position} in the queue`,
+    evaluating: (ago: string) => `Evaluating its held configuration, started ${ago}`,
+    evaluationPlace: (position: number) =>
+      `Waits for the evaluation of its held configuration, place ${position} in line`,
     mainRed: 'default branch red',
     attempts: (count: number) => `${count} attempts`,
     waitingOnBase: (branch: string, checks: number) =>
@@ -394,6 +419,13 @@ export const en = {
       costByRoleLede: 'Every repository together, over everything recorded.',
       runs: (count: number) => `${count} passes`,
       unpriced: (count: number) => `${count} with no cost reported`,
+      columns: {
+        first_review_approval: 'First review',
+        rework_rounds: 'Reworks',
+        minutes_to_delivery: 'To delivery',
+        handoff_share: 'To a person',
+        cost_per_delivery: 'Cost',
+      } as Record<string, string>,
     },
   },
   menu: {
@@ -1438,9 +1470,12 @@ export const en = {
     providerFailed: 'The sign-in did not finish. Try again.',
   },
   errorPage: {
-    title: 'Something went wrong',
-    message: 'An unexpected error occurred.',
-    home: 'Go back home',
+    title: 'This page could not be drawn',
+    message:
+      'Your data is safe: only this screen failed. Reload it, and if it fails again, Health shows what the factory reports.',
+    reload: 'Reload the page',
+    health: 'Open Health',
+    home: 'Go to the inbox',
   },
   health: {
     title: 'Health',
@@ -2375,10 +2410,23 @@ export const en = {
   automations: {
     heading: 'Automations',
     intro:
-      'What the factory does on its own: each cron and each step of a run with a mode of its own, the mode in force and the newest decision it recorded. Configure GitHub triggers here. Change cron modes in the environment.',
-    crons: 'Crons',
-    steps: 'Steps of every run',
+      'What the factory does on its own, the mode each part runs in, and the GitHub events that start work. Modes are set in the environment.',
+    onItsOwn: 'Running on its own',
+    withMode: 'Runs in a mode',
+    alwaysOn: 'Always on',
+    search: 'Search automations',
+    filters: { all: 'All', auto: 'Auto', trial: 'Trial', off: 'Off', always: 'Always on' },
+    noMatch: 'No automation matches this filter.',
     everyRun: 'every run',
+    every: {
+      minute: 'every minute',
+      minutes: (n: number) => `every ${n} min`,
+      hourlyAt: (minute: string) => `hourly at :${minute}`,
+      dailyAt: (time: string) => `daily at ${time} UTC`,
+    },
+    moreModes: (n: number) => `+${n}`,
+    settings: 'Settings',
+    showDetails: (name: string) => `Show the settings of ${name}`,
     sources: {
       environment: 'set in the environment',
       default: 'default, nothing set',
@@ -2387,13 +2435,36 @@ export const en = {
     invalid: (raw: string) => `invalid value "${raw}": the factory refuses it`,
     overrides: (n: number) =>
       n === 1 ? '1 repository chooses its own' : `${n} repositories choose their own`,
-    lastDecision: 'Newest recorded decision',
-    lastPass:
-      'Last pass: not recorded. The factory keeps no log of a cron’s passes, only of the decisions they record.',
-    noDecision: 'none recorded yet.',
-    noHistory: 'none, it records no decisions of its own.',
+    lastDecision: 'Newest decision',
+    noDecision: 'none recorded yet',
+    noHistory: 'records no decisions',
     timeNote:
-      'The time is that of the newest decision recorded, not of the last pass: a pass that decides nothing records nothing.',
+      'The time is that of the newest recorded decision. Passes that decide nothing leave no record.',
+    names: {
+      coordinate: 'Coordinator',
+      schedule: 'Scheduler',
+      improve: 'Improver',
+      'knowledge-curator': 'Knowledge curator',
+      'release-check': 'Release check',
+      'self-deploy': 'Self-deploy',
+      'self-improve': 'Self-improvement',
+      'watch-promotions': 'Promotion watch',
+      lens: 'Lens review',
+      'integrate-after-ci': 'Integration after CI',
+      'publish-changesets': 'Changesets publishing',
+      'watch-main': 'Release watch',
+      'retry-due': 'Retries',
+      'catch-up': 'Webhook catch-up',
+      'poll-answers': 'Answer polling',
+      supervise: 'Supervisor',
+      measure: 'Indicators',
+      'knowledge-sync': 'Knowledge sync',
+      'push-attention': 'Push notifications',
+      'conversation-recover': 'Message recovery',
+      'code-idle': 'Code Mode cleanup',
+      'prune-transcripts': 'Transcript pruning',
+      'prune-ingress': 'Webhook pruning',
+    },
     about: {
       coordinate:
         'Handles the exceptions of tasks (red checks, handoffs, conflicts, a red base) with one action each, and runs the release train.',
@@ -2584,18 +2655,16 @@ export const en = {
     about: {
       efficiency: 'Did the agent reach its result without wasted work?',
       task_compliance: 'Did the agent do what the issue asks, all of it and nothing else?',
-      verbosity: 'Is what the agent wrote for people as long as its content needs?',
-      rework: "Could the builder's first pass have avoided the rework its task went through?",
+      rework:
+        'Was the work of a finished task sent back? Computed from its history, with no model.',
     } as Record<string, string>,
     assesses: {
       efficiency:
         'Waste is work that could not change the result: reading the same file again, running the same failing command again, exploring unrelated files, long detours. Reading the code around a change and running the tests is not waste.',
       task_compliance:
         'The judge compares the issue with what the transcript shows the agent changed and said at the end: a requested behaviour left out, a change nobody asked for, an end message that claims work the transcript does not show.',
-      verbosity:
-        "The judge reads the agent's own messages, above all the last one: restating the task, narrating every step, repeating a summary, a final message whose reader has to search for the result.",
       rework:
-        'The judge reads a finished task, not one pass: its review rounds with their findings, its check reworks and send-backs. A finding raised again in a later round, or one the issue already asked for, is avoidable rework. A task approved in its first round passes without a judge.',
+        "No model judges it: the label is computed from a finished task's history. A task approved in its first round with no rework, send-back or retry passes; one whose send-back stood fails; any other history is no verdict.",
     } as Record<string, string>,
     labels: {
       efficient: 'Efficient',
@@ -2846,6 +2915,7 @@ export const en = {
       model: "Judge's model",
       modelOf: (name: string) => `Model of the judge of ${name}`,
       modelDefault: (model: string) => `default: ${model}`,
+      computed: 'Computed from history, no model',
       save: 'Save',
       saving: 'Saving',
       saved: 'Saved',
@@ -2878,6 +2948,8 @@ export const en = {
       reads: 'Reads',
       readsPass: 'the numbers of the pass and its steps',
       readsIssue: 'the numbers of the pass, its steps and the issue of the task',
+      readsHistory: "the finished task's history: its review rounds, send-backs and retries",
+      computed: 'none: computed from the history, with no model and no calibration',
       sampleLine: 'Sample',
       sampleText: (sample: number) => `${sample}% of the finished passes`,
       modelLine: 'Judge',
@@ -3186,6 +3258,27 @@ export const en = {
     refused: (n: number, failure: string) => `Created ${n}, then GitHub refused: ${failure}`,
     created: (n: number, start: boolean) =>
       `Created ${n} issue${n === 1 ? '' : 's'}${start ? ' and started them' : ''}.`,
+  },
+  trust: {
+    heading: 'Trust',
+    intro:
+      "What the trust layer found in the factory's conversations: the chats with the assistant, the messages to a stopped agent and each agent pass. It records every policy violation, including what the inline guard did not block, and reads no conversation text back.",
+    unknown: 'unknown',
+    unknownWhy: (reason: string) => `The trust layer did not answer: ${reason}`,
+    off: 'The trust layer is off, so no conversation is checked.',
+    offHow: "To turn it on, set these on the factory's server and restart it:",
+    violations: 'Policy violations',
+    noViolations: 'No policy violation recorded.',
+    blocked: 'blocked by the guard',
+    notBlocked: 'got through',
+    noTask: 'no task',
+    themes: 'Themes',
+    noThemes: 'No theme yet.',
+    conversations: (n: number) => `${n} conversation${n === 1 ? '' : 's'}`,
+    trends: 'Trends',
+    noTrends: 'No trend yet.',
+    sentiment: (value: string) => `sentiment ${value}`,
+    violationsIn: (n: number) => `${n} violation${n === 1 ? '' : 's'}`,
   },
 }
 
