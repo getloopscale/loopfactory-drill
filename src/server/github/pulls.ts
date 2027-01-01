@@ -2,6 +2,7 @@ import type { FetchLike } from './app'
 import { gated } from './rate-limit'
 import { retryRead } from './retry-read'
 import { trackerFor } from '../work-source/tracker'
+import { guardOutput, type OutputGuard } from '../trust/guard'
 
 export type CheckRun = {
   name: string
@@ -475,7 +476,20 @@ export type GithubApi = {
     issueNumber: number,
     since: Date,
   ): Promise<IssueComment[]>
+  /**
+   * The comments on every issue of a repository updated since a time, oldest first, each with its issue's number:
+   * one call per page for all of a repository's open questions (#1926). `complete` is false when the list ran past
+   * the pages it may read, so the newest comments may be missing.
+   */
+  listRepositoryIssueComments(
+    repo: string,
+    token: string,
+    since: Date,
+  ): Promise<{ comments: RepositoryIssueComment[]; complete: boolean }>
 }
+
+/** A comment of a repository-wide listing: the issue it was written on is part of it. */
+export type RepositoryIssueComment = IssueComment & { issueNumber: number }
 
 /**
  * How a pull request is merged. A squash names its own commit: left to GitHub, its message lists every
@@ -569,6 +583,8 @@ const MAX_COMPARE_FILES = 300
 export function createGithubApi(
   plainFetch: FetchLike = (url, init) => fetch(url, init),
   wait: (ms: number) => Promise<void> = (ms) => new Promise((done) => setTimeout(done, ms)),
+  // Every text it publishes passes the trust layer's guard first (#1956); the identity with the trust layer off.
+  guard: OutputGuard = guardOutput,
 ): GithubApi {
   // Every call goes through the rate gate: counted, its budget recorded, a refusal for the limit typed.
   const fetchImpl = gated(plainFetch)
@@ -739,6 +755,8 @@ export function createGithubApi(
             default_branch: string
           }
         ).default_branch
+      const title = await guard(pull.title)
+      const body = await guard(pull.body)
       const created = (await (
         await ensure(
           await call(repo, token, '/pulls', {
@@ -746,8 +764,8 @@ export function createGithubApi(
             body: JSON.stringify({
               head: pull.head,
               base,
-              title: pull.title,
-              body: pull.body,
+              title,
+              body,
               draft: pull.draft ?? false,
             }),
           }),
@@ -759,13 +777,15 @@ export function createGithubApi(
     },
 
     async createRelease(repo, token, release) {
+      const name = await guard(release.name)
+      const notes = await guard(release.body)
       const response = await call(repo, token, '/releases', {
         method: 'POST',
         body: JSON.stringify({
           tag_name: release.tag,
           target_commitish: release.sha,
-          name: release.name,
-          body: release.body,
+          name,
+          body: notes,
           prerelease: release.prerelease,
           draft: false,
           make_latest: release.prerelease ? 'false' : 'true',
@@ -1296,6 +1316,8 @@ export function createGithubApi(
     },
 
     async revertPullRequest(repo, token, number, revert) {
+      const title = await guard(revert.title)
+      const body = await guard(revert.body)
       const answer = await onPullRequest<{
         revertPullRequest?: { revertPullRequest?: { number: number; url: string } }
       }>(
@@ -1303,7 +1325,7 @@ export function createGithubApi(
         token,
         number,
         'mutation($id: ID!, $title: String, $body: String) { revertPullRequest(input: { pullRequestId: $id, title: $title, body: $body }) { revertPullRequest { number url } } }',
-        { title: revert.title, body: revert.body },
+        { title, body },
       )
       const made = answer.data?.revertPullRequest?.revertPullRequest
       if (!made) {
@@ -1436,7 +1458,8 @@ export function createGithubApi(
     },
 
     // GraphQL only: the REST API cannot take a pull request out of draft.
-    async markReadyForReview(repo, token, number, title) {
+    async markReadyForReview(repo, token, number, asked) {
+      const title = await guard(asked)
       const answer = await onPullRequest(
         repo,
         token,
@@ -1525,10 +1548,11 @@ export function createGithubApi(
     },
 
     async postPullRequestReview(repo, token, number, input) {
+      const body = await guard(input.body)
       const response = await ensure(
         await call(repo, token, `/pulls/${number}/reviews`, {
           method: 'POST',
-          body: JSON.stringify({ commit_id: input.sha, body: input.body, event: 'COMMENT' }),
+          body: JSON.stringify({ commit_id: input.sha, body, event: 'COMMENT' }),
         }),
         `reviewing ${repo}#${number}`,
         [200],
@@ -1559,9 +1583,11 @@ export function createGithubApi(
       }
     },
 
-    async commentOnIssue(repo, token, issueNumber, body) {
+    async commentOnIssue(repo, token, issueNumber, asked) {
       const tracked = await trackerFor(repo, issueNumber)
-      if (tracked) return tracked.source.comment(tracked.id, body)
+      // A tracker's source guards its own comment (`linear/source.ts`).
+      if (tracked) return tracked.source.comment(tracked.id, asked)
+      const body = await guard(asked)
       const response = await ensure(
         await call(repo, token, `/issues/${issueNumber}/comments`, {
           method: 'POST',
@@ -1633,27 +1659,53 @@ export function createGithubApi(
           createdAt: c.createdAt,
         }))
       }
-      const comments = await listPages<{
-        id: number
-        body?: string
-        user?: { login: string; type: string; id?: number } | null
-        author_association: string
-        created_at: string
-      }>(
+      const comments = await listPages<RawComment>(
         repo,
         token,
         `/issues/${issueNumber}/comments?since=${encodeURIComponent(since.toISOString())}`,
         `listing comments on ${repo}#${issueNumber}`,
       )
-      return comments.map((c) => ({
-        id: String(c.id),
-        body: c.body ?? '',
-        author: c.user?.login ?? '',
-        authorType: c.user?.type ?? '',
-        ...(typeof c.user?.id === 'number' ? { authorId: c.user.id } : {}),
-        association: c.author_association,
-        createdAt: new Date(c.created_at),
-      }))
+      return comments.map(commentOf)
     },
+
+    async listRepositoryIssueComments(repo, token, since) {
+      const path = `/issues/comments?since=${encodeURIComponent(since.toISOString())}&sort=created&direction=asc`
+      const what = `listing issue comments on ${repo}`
+      const comments: RepositoryIssueComment[] = []
+      const seen = new Set<string>()
+      for (let page = 1; page <= MAX_LIST_PAGES; page++) {
+        const response = await ensure(await call(repo, token, paged(path, page)), what, [200])
+        const got = (await response.json()) as (RawComment & { issue_url?: string })[]
+        for (const c of got) {
+          const id = String(c.id)
+          const issueNumber = Number(/\/issues\/(\d+)$/.exec(c.issue_url ?? '')?.[1])
+          if (seen.has(id) || !Number.isInteger(issueNumber)) continue
+          seen.add(id)
+          comments.push({ ...commentOf(c), issueNumber })
+        }
+        if (got.length < 100) return { comments, complete: true }
+      }
+      return { comments, complete: false }
+    },
+  }
+}
+
+type RawComment = {
+  id: number
+  body?: string
+  user?: { login: string; type: string; id?: number } | null
+  author_association: string
+  created_at: string
+}
+
+function commentOf(c: RawComment): IssueComment {
+  return {
+    id: String(c.id),
+    body: c.body ?? '',
+    author: c.user?.login ?? '',
+    authorType: c.user?.type ?? '',
+    ...(typeof c.user?.id === 'number' ? { authorId: c.user.id } : {}),
+    association: c.author_association,
+    createdAt: new Date(c.created_at),
   }
 }

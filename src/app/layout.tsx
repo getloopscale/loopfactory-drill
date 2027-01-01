@@ -6,7 +6,7 @@ import './globals.css'
 
 import { Button } from '@getloopscale/ui'
 import { ThemeProvider, loopscale } from 'loopzero-ui'
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, Navigate, Outlet, useLocation, useNavigate } from 'react-router'
 
 import { openRouterFinding } from '../shared/panel'
@@ -30,12 +30,14 @@ import { post } from './lib/api'
 import { nextAttention, type Announcement } from './lib/attention'
 import { ChatsProvider } from './lib/chats'
 import { CopyProvider, useCopy } from './lib/copy'
-import { GuideProvider } from './lib/guide-state'
+import { GuideProvider, useGuideState } from './lib/guide-state'
+import { guideIdFor } from './lib/guides'
 import { useInstall } from './lib/install'
 import { changePushIdentity } from './lib/push-identity'
 import { useResource, type Resource } from './lib/live'
-import { useWidthClass, WidthContext, type WidthClass } from './lib/media'
+import { usePageWidth, useWidthClass, WidthContext, type WidthClass } from './lib/media'
 import { GO_KEYS } from './lib/commands'
+import { splitInbox } from './lib/cockpit'
 import { useEscape, useShortcuts } from './lib/keys'
 
 /** The title and the favicon say how many items wait, for a tab the owner is not looking at. */
@@ -340,10 +342,13 @@ function Shell() {
   // A refused key (#1137) and a queue no worker takes (#1253) wait for the owner like a task does, so they count in
   // the inbox's number.
   const alerts = (inbox.data?.alerts?.length ?? 0) + (inbox.data?.queues?.length ?? 0)
-  const count = signedIn ? (items?.length ?? 0) + alerts : 0
+  // Only what the owner must move counts, the set the Cockpit's Attention tab shows: a red default branch and a
+  // failure the factory runs again by itself are shown apart and wait for nobody (#1965).
+  const decide = useMemo(() => splitInbox(items ?? []).decide.length, [items])
+  const waiting = decide + alerts
+  const count = signedIn ? waiting : 0
   useTabSigns(count)
   const attention = useAttention(items, signedIn)
-  const waiting = (inbox.data?.items.length ?? 0) + alerts
   const wrong =
     (health.data?.findings.length ?? 0) +
     (health.data?.assistProviders?.length ?? 0) +
@@ -435,12 +440,14 @@ function Shell() {
                   <TopBar onMenu={() => setOverlay(true)} onSearch={openPalette} pulse={pulseNow} />
                 ) : null}
                 <main className="min-h-0 flex-1 overflow-y-auto">
-                  <Page
-                    signedIn={signedIn}
-                    onLogin={onLogin}
-                    compact={compact}
-                    pathname={location.pathname}
-                  />
+                  <PageWidth pathname={location.pathname}>
+                    <Page
+                      signedIn={signedIn}
+                      onLogin={onLogin}
+                      compact={compact}
+                      pathname={location.pathname}
+                    />
+                  </PageWidth>
                 </main>
                 {signedIn && !compact ? (
                   <StatusBar
@@ -464,4 +471,14 @@ function Shell() {
       </ThemeProvider>
     </WidthContext.Provider>
   )
+}
+
+/**
+ * The width a page lays out for. The guide beside the page takes a column of the window, so the page under it
+ * reads the room it has left, not the window's; the menu and the guide itself still follow the window.
+ */
+function PageWidth({ pathname, children }: { pathname: string; children: ReactNode }) {
+  const { open } = useGuideState()
+  const width = usePageWidth(open && guideIdFor(pathname) !== undefined)
+  return <WidthContext.Provider value={width}>{children}</WidthContext.Provider>
 }
